@@ -67,6 +67,8 @@ class TasksService : Service() {
   private val MAX_SHOWN = 3
   private val AUTO_CLOSE_MS = 6000L   // popup collapses after 6 seconds without touching it or typing
   private var addDate = ""     // date for the next task as yyyy-MM-dd, "" = no date
+  private var addUrgent = false   // urgent icon on the input: on = next task is urgent
+  private var urgentIcon: IconView? = null
   private var dateChip: TextView? = null
   private var calBox: LinearLayout? = null   // the month calendar (today up to 3 months ahead)
   private var calOpen = false
@@ -308,6 +310,19 @@ class TasksService : Service() {
     chipLp.rightMargin = px(4)
     addRow.addView(chip, chipLp)
 
+    val urg = FrameLayout(this)
+    val urgView = IconView(this, IconView.URGENT)
+    urgView.active = addUrgent
+    urgentIcon = urgView
+    urg.addView(urgView, FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
+    urg.setOnClickListener {
+      addUrgent = !addUrgent
+      urgView.active = addUrgent
+      urgView.invalidate()
+      scheduleAutoClose()
+    }
+    addRow.addView(urg, LinearLayout.LayoutParams(px(34), px(34)))
+
     val plus = FrameLayout(this)
     plus.addView(IconView(this, IconView.PLUS), FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER))
     plus.setOnClickListener { addFromInput() }
@@ -496,7 +511,10 @@ class TasksService : Service() {
     } else {
       // the popup shows only the first 3 tasks, in the user's own order (move important ones up); the rest are in the app
       tasks.take(MAX_SHOWN).forEachIndexed { i, t ->
-        box.addView(taskRow(t, tasks.getOrNull(i - 1), tasks.getOrNull(i + 1)))
+        val r = TasksPrefs.rank(t, today)
+        val prev = tasks.getOrNull(i - 1)?.takeIf { TasksPrefs.rank(it, today) == r }
+        val next = tasks.getOrNull(i + 1)?.takeIf { TasksPrefs.rank(it, today) == r }
+        box.addView(taskRow(t, prev, next))
       }
       if (tasks.size > MAX_SHOWN) {
         val more = TextView(this)
@@ -527,9 +545,10 @@ class TasksService : Service() {
     col.orientation = LinearLayout.VERTICAL
 
     val tv = TextView(this)
-    tv.text = t.text
+    tv.text = if (t.urgent) "! " + t.text else t.text
     tv.setTextColor(Color.WHITE)
     tv.textSize = 15f
+    if (t.urgent) tv.setTypeface(null, android.graphics.Typeface.BOLD)
     col.addView(tv)
 
     if (t.date.isNotEmpty()) {
@@ -572,8 +591,10 @@ class TasksService : Service() {
       imm.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
       return
     }
-    TasksPrefs.addTask(this, text, addDate)
+    TasksPrefs.addTask(this, text, addDate, addUrgent)
     addDate = ""
+    addUrgent = false
+    urgentIcon?.let { it.active = false; it.invalidate() }
     refreshChip()
     hideCalendar()
     et.setText("")
@@ -813,7 +834,10 @@ class TasksService : Service() {
       const val MINUS = 2
       const val UP = 3
       const val DOWN = 4
+      const val URGENT = 5
     }
+
+    var active = false
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       style = Paint.Style.STROKE
@@ -844,6 +868,22 @@ class TasksService : Service() {
         DOWN -> {
           canvas.drawLine(5 * s, 9 * s, 12 * s, 16 * s, paint)
           canvas.drawLine(12 * s, 16 * s, 19 * s, 9 * s, paint)
+        }
+        URGENT -> {
+          // a circle with "!": outline when off, filled white (black "!") when on
+          paint.strokeWidth = 1.8f * s
+          if (active) {
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(12 * s, 12 * s, 10 * s, paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.BLACK
+          } else {
+            canvas.drawCircle(12 * s, 12 * s, 10 * s, paint)
+          }
+          paint.strokeWidth = 2.4f * s
+          canvas.drawLine(12 * s, 6.5f * s, 12 * s, 13 * s, paint)
+          canvas.drawPoint(12 * s, 17 * s, paint)
+          paint.color = Color.WHITE
         }
         else -> canvas.drawLine(5 * s, 12 * s, 19 * s, 12 * s, paint)
       }

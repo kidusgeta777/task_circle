@@ -17,6 +17,25 @@ const get = (k, d) => { try { const v = window.localStorage.getItem('tasks_' + k
 const set = (k, v) => { try { window.localStorage.setItem('tasks_' + k, v); } catch (e) { /* ignore */ } };
 const webTasks = () => { try { const a = JSON.parse(get('list', '[]')); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
 
+// ---- priority: urgent (and due) first, then tasks whose day has come, then the rest (undated / future) ----
+const pad2 = (n) => String(n).padStart(2, '0');
+const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+const due = (t, today) => !!t.date && t.date <= today;
+const rank = (t, today) => {
+  const td = today || todayKey();
+  const ready = !t.date || t.date <= td;   // a future-dated task waits for its day
+  if (t.urgent && ready) return 0;
+  if (due(t, td)) return 1;
+  return 2;
+};
+const sortTasks = (list) => {
+  const td = todayKey();
+  return list
+    .map((t, i) => ({ t, i, r: rank(t, td) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.t);
+};
+
 const web = {
   supported: true,
   error: () => '',
@@ -26,10 +45,11 @@ const web = {
   stop: () => set('enabled', '0'),
   isEnabled: () => get('enabled', '0') === '1',
   isRunning: () => get('enabled', '0') === '1',
-  getTasks: () => webTasks(),
-  addTask: (text, date) => {
+  rank,
+  getTasks: () => sortTasks(webTasks()),
+  addTask: (text, date, urgent) => {
     const now = Date.now();
-    set('list', JSON.stringify([...webTasks(), { id: now.toString(36) + Math.random().toString(36).slice(2, 6), text, date: date || '', ts: now }]));
+    set('list', JSON.stringify([...webTasks(), { id: now.toString(36) + Math.random().toString(36).slice(2, 6), text, date: date || '', urgent: !!urgent, ts: now }]));
   },
   deleteTask: (id) => set('list', JSON.stringify(webTasks().filter((t) => t.id !== id))),
   swapTasks: (a, b) => {
@@ -53,9 +73,10 @@ const android = {
   stop: () => safe(() => Native.stop(), undefined),
   isEnabled: () => safe(() => Native.isEnabled(), false),
   isRunning: () => safe(() => Native.isRunning(), false),
-  /** The to-do list: [{ id, text, date (yyyy-MM-dd or ""), ts }] */
-  getTasks: () => safe(() => { const a = JSON.parse(Native.getTasks()); return Array.isArray(a) ? a : []; }, []),
-  addTask: (text, date) => safe(() => Native.addTask(text, date || ''), undefined),
+  rank,
+  /** The to-do list, most important first: [{ id, text, date (yyyy-MM-dd or ""), urgent, ts }] */
+  getTasks: () => safe(() => { const a = JSON.parse(Native.getTasks()); return Array.isArray(a) ? sortTasks(a) : []; }, []),
+  addTask: (text, date, urgent) => safe(() => Native.addTask(text, date || '', !!urgent), undefined),
   deleteTask: (id) => safe(() => Native.deleteTask(id), undefined),
   /** Swaps the positions of two tasks (used to move a task up or down). */
   swapTasks: (a, b) => safe(() => Native.swapTasks(a, b), undefined),

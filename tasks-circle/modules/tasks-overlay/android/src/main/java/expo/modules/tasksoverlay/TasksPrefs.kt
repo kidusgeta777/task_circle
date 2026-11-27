@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Task(val id: String, val text: String, val date: String)
+data class Task(val id: String, val text: String, val date: String, val urgent: Boolean = false)
 
 /** The to-do list (kept on the phone), the on/off choice and the circle's position. */
 object TasksPrefs {
@@ -24,10 +24,18 @@ object TasksPrefs {
     val out = ArrayList<Task>()
     for (i in 0 until arr.length()) {
       val o = arr.optJSONObject(i) ?: continue
-      out.add(Task(o.optString("id"), o.optString("text"), o.optString("date")))
+      out.add(Task(o.optString("id"), o.optString("text"), o.optString("date"), o.optBoolean("urgent", false)))
     }
-    // the order is the user's own: they move tasks up and down to prioritise them
-    return out
+    // 0 = urgent (and ready), 1 = its day has come, 2 = the rest; inside a group the order is the user's own
+    val today = dateOffset(0)
+    return out.sortedBy { rank(it, today) }   // sortedBy is stable
+  }
+
+  fun rank(t: Task, today: String): Int {
+    val ready = t.date.isEmpty() || t.date <= today   // a future-dated task waits for its day
+    if (t.urgent && ready) return 0
+    if (t.date.isNotEmpty() && t.date <= today) return 1
+    return 2
   }
 
   // ---- dates (day only, no time) ----
@@ -76,7 +84,7 @@ object TasksPrefs {
 
   /** New tasks go to the end of the list. */
   @Synchronized
-  fun addTask(c: Context, text: String, date: String) {
+  fun addTask(c: Context, text: String, date: String, urgent: Boolean = false) {
     val arr = readArray(c)
     val now = System.currentTimeMillis()
     arr.put(
@@ -84,6 +92,7 @@ object TasksPrefs {
         .put("id", now.toString() + "-" + (Math.random() * 100000).toInt())
         .put("text", text)
         .put("date", date)
+        .put("urgent", urgent)
         .put("ts", now)
     )
     sp(c).edit().putString("tasks", arr.toString()).commit()

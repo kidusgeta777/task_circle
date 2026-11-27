@@ -104,6 +104,7 @@ function Main() {
   const [on, setOn] = useState(false);
   const [text, setText] = useState('');
   const [date, setDate] = useState('');   // optional: empty = this task has no date
+  const [urgent, setUrgent] = useState(false);   // icon on the input: on = urgent task
   const [msg, setMsg] = useState('');
   const [showCal, setShowCal] = useState(false);
   const wantOn = useRef(false);   // waiting for the overlay permission
@@ -162,9 +163,10 @@ function Main() {
   const addTask = () => {
     const t = text.trim();
     if (!t) return;
-    TasksOverlay.addTask(t, date);
+    TasksOverlay.addTask(t, date, urgent);
     setText('');
     setDate('');
+    setUrgent(false);
     setShowCal(false);
     reload();
   };
@@ -174,7 +176,7 @@ function Main() {
   // swap a task with its neighbour (dir -1 = up, +1 = down)
   const moveTask = (i, dir) => {
     const other = tasks[i + dir];
-    if (!other) return;
+    if (!other || TasksOverlay.rank(other) !== TasksOverlay.rank(tasks[i])) return;
     TasksOverlay.swapTasks(tasks[i].id, other.id);
     reload();
   };
@@ -197,7 +199,7 @@ function Main() {
       <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <Text style={s.eyebrow}>LOOSE · TASKS</Text>
         <Text style={s.title}>Things to do.</Text>
-        <Text style={s.sub}>Turn on the circle, then tap it from any app to see your list. Tap + to add a task (a date up to 3 months ahead is optional), − to remove one, and ▲ ▼ to move important tasks to the top.</Text>
+        <Text style={s.sub}>Turn on the circle, then tap it from any app to see your list. Tap + to add a task (a date up to 3 months ahead is optional), − to remove one, and ▲ ▼ to reorder. Tap ! on the input to mark a task urgent: urgent tasks go first, and dated tasks move up on their day.</Text>
 
         <View style={s.circleRow}>
           <View style={{ flex: 1, paddingRight: 12 }}>
@@ -214,21 +216,28 @@ function Main() {
         {msg ? <Text selectable style={[s.small, { color: C.red, marginBottom: 10 }]}>{msg}</Text> : null}
 
         <View style={s.list}>
-          {tasks.length === 0 ? <Text style={s.empty}>No tasks yet</Text> : tasks.map((t, i) => (
+          {tasks.length === 0 ? <Text style={s.empty}>No tasks yet</Text> : tasks.map((t, i) => {
+            const canUp = i > 0 && TasksOverlay.rank(tasks[i - 1]) === TasksOverlay.rank(t);
+            const canDown = i < tasks.length - 1 && TasksOverlay.rank(tasks[i + 1]) === TasksOverlay.rank(t);
+            return (
             <View key={t.id} style={s.task}>
               <Pressable onPress={() => removeTask(t.id)} style={[s.round, s.minusBtn]} hitSlop={8}>
                 <View style={s.minus} />
               </Pressable>
               <View style={s.taskCol}>
-                <Text style={s.taskText}>{t.text}</Text>
+                <View style={s.titleRow}>
+                  {t.urgent ? <View style={[s.urgIcon, s.urgOn, s.urgSmall]}><Text style={[s.urgTxt, s.urgTxtOn, { fontSize: 11 }]}>!</Text></View> : null}
+                  <Text style={[s.taskText, { flexShrink: 1 }]}>{t.text}</Text>
+                </View>
                 {t.date ? <Text style={[s.taskDate, dayDiff(t.date) < 0 && { color: C.ink, fontWeight: '700' }]}>{dateLabel(t.date)}</Text> : null}
               </View>
               <View style={s.arrows}>
-                <Pressable disabled={i === 0} onPress={() => moveTask(i, -1)} hitSlop={6} style={[s.arrow, i === 0 && s.dim]}><Text style={s.arrowTxt}>▲</Text></Pressable>
-                <Pressable disabled={i === tasks.length - 1} onPress={() => moveTask(i, 1)} hitSlop={6} style={[s.arrow, i === tasks.length - 1 && s.dim]}><Text style={s.arrowTxt}>▼</Text></Pressable>
+                <Pressable disabled={!canUp} onPress={() => moveTask(i, -1)} hitSlop={6} style={[s.arrow, !canUp && s.dim]}><Text style={s.arrowTxt}>▲</Text></Pressable>
+                <Pressable disabled={!canDown} onPress={() => moveTask(i, 1)} hitSlop={6} style={[s.arrow, !canDown && s.dim]}><Text style={s.arrowTxt}>▼</Text></Pressable>
               </View>
             </View>
-          ))}
+            );
+          })}
           <View style={[s.task, s.addRow]}>
             <TextInput
               style={s.input}
@@ -239,6 +248,9 @@ function Main() {
               onSubmitEditing={addTask}
               returnKeyType="done"
             />
+            <Pressable onPress={() => setUrgent(!urgent)} hitSlop={8} accessibilityLabel="Urgent" style={{ marginRight: 10 }}>
+              <View style={[s.urgIcon, urgent && s.urgOn]}><Text style={[s.urgTxt, urgent && s.urgTxtOn]}>!</Text></View>
+            </Pressable>
             <Pressable onPress={addTask} style={[s.round, s.plusBtn]} hitSlop={8}>
               <View style={s.minus} />
               <View style={[s.minus, s.plusV]} />
@@ -283,6 +295,12 @@ const s = StyleSheet.create({
   empty: { color: C.soft, fontStyle: 'italic', padding: 14 },
   task: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8 },
   taskCol: { flex: 1, marginLeft: 12 },
+  titleRow: { flexDirection: 'row', alignItems: 'center' },
+  urgIcon: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: C.hint, alignItems: 'center', justifyContent: 'center' },
+  urgOn: { backgroundColor: C.ink, borderColor: C.ink },
+  urgSmall: { width: 18, height: 18, borderRadius: 9, borderWidth: 0, marginRight: 8 },
+  urgTxt: { color: C.hint, fontSize: 15, fontWeight: '800', lineHeight: 18 },
+  urgTxtOn: { color: C.paper },
   taskText: { color: C.ink, fontSize: 16 },
   taskDate: { color: C.soft, fontSize: 12.5, marginTop: 1 },
   round: {
