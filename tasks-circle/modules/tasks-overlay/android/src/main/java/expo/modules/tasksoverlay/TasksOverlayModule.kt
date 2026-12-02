@@ -54,8 +54,8 @@ class TasksOverlayModule : Module() {
       TasksPrefs.tasksJson(ctx)
     }
 
-    Function("addTask") { text: String, date: String?, urgent: Boolean? ->
-      TasksPrefs.addTask(ctx, text, date ?: "", urgent ?: false)
+    Function("addTask") { text: String, date: String?, urgent: Boolean?, time: String? ->
+      TasksPrefs.addTask(ctx, text, date ?: "", urgent ?: false, time ?: "")
     }
 
     Function("deleteTask") { id: String ->

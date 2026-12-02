@@ -20,18 +20,26 @@ const webTasks = () => { try { const a = JSON.parse(get('list', '[]')); return A
 // ---- priority: urgent (and due) first, then tasks whose day has come, then the rest (undated / future) ----
 const pad2 = (n) => String(n).padStart(2, '0');
 const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
-const due = (t, today) => !!t.date && t.date <= today;
-const rank = (t, today) => {
+const nowKey = () => { const d = new Date(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
+// A task waits for its date, and for its time (on its date, or today when it has no date).
+const started = (t, today, now) => {
   const td = today || todayKey();
-  const ready = !t.date || t.date <= td;   // a future-dated task waits for its day
+  const nw = now || nowKey();
+  if (t.date && t.date !== td) return t.date < td;
+  return !t.time || t.time <= nw;
+};
+const rank = (t, today, now) => {
+  const td = today || todayKey();
+  const ready = started(t, td, now);
   if (t.urgent && ready) return 0;
-  if (due(t, td)) return 1;
+  if (t.date && ready) return 1;
   return 2;
 };
 const sortTasks = (list) => {
   const td = todayKey();
+  const nw = nowKey();
   return list
-    .map((t, i) => ({ t, i, r: rank(t, td) }))
+    .map((t, i) => ({ t, i, r: rank(t, td, nw) }))
     .sort((a, b) => a.r - b.r || a.i - b.i)
     .map((x) => x.t);
 };
@@ -46,10 +54,11 @@ const web = {
   isEnabled: () => get('enabled', '0') === '1',
   isRunning: () => get('enabled', '0') === '1',
   rank,
+  started,
   getTasks: () => sortTasks(webTasks()),
-  addTask: (text, date, urgent) => {
+  addTask: (text, date, urgent, time) => {
     const now = Date.now();
-    set('list', JSON.stringify([...webTasks(), { id: now.toString(36) + Math.random().toString(36).slice(2, 6), text, date: date || '', urgent: !!urgent, ts: now }]));
+    set('list', JSON.stringify([...webTasks(), { id: now.toString(36) + Math.random().toString(36).slice(2, 6), text, date: date || '', time: time || '', urgent: !!urgent, ts: now }]));
   },
   deleteTask: (id) => set('list', JSON.stringify(webTasks().filter((t) => t.id !== id))),
   swapTasks: (a, b) => {
@@ -74,9 +83,10 @@ const android = {
   isEnabled: () => safe(() => Native.isEnabled(), false),
   isRunning: () => safe(() => Native.isRunning(), false),
   rank,
+  started,
   /** The to-do list, most important first: [{ id, text, date (yyyy-MM-dd or ""), urgent, ts }] */
   getTasks: () => safe(() => { const a = JSON.parse(Native.getTasks()); return Array.isArray(a) ? sortTasks(a) : []; }, []),
-  addTask: (text, date, urgent) => safe(() => Native.addTask(text, date || '', !!urgent), undefined),
+  addTask: (text, date, urgent, time) => safe(() => Native.addTask(text, date || '', !!urgent, time || ''), undefined),
   deleteTask: (id) => safe(() => Native.deleteTask(id), undefined),
   /** Swaps the positions of two tasks (used to move a task up or down). */
   swapTasks: (a, b) => safe(() => Native.swapTasks(a, b), undefined),

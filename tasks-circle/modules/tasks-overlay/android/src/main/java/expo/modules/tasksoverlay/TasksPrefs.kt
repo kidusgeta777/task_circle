@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Task(val id: String, val text: String, val date: String, val urgent: Boolean = false)
+data class Task(val id: String, val text: String, val date: String, val urgent: Boolean = false, val time: String = "")
 
 /** The to-do list (kept on the phone), the on/off choice and the circle's position. */
 object TasksPrefs {
@@ -24,18 +24,39 @@ object TasksPrefs {
     val out = ArrayList<Task>()
     for (i in 0 until arr.length()) {
       val o = arr.optJSONObject(i) ?: continue
-      out.add(Task(o.optString("id"), o.optString("text"), o.optString("date"), o.optBoolean("urgent", false)))
+      out.add(Task(o.optString("id"), o.optString("text"), o.optString("date"), o.optBoolean("urgent", false), o.optString("time")))
     }
     // 0 = urgent (and ready), 1 = its day has come, 2 = the rest; inside a group the order is the user's own
     val today = dateOffset(0)
-    return out.sortedBy { rank(it, today) }   // sortedBy is stable
+    val now = nowTime()
+    return out.sortedBy { rank(it, today, now) }   // sortedBy is stable
   }
 
-  fun rank(t: Task, today: String): Int {
-    val ready = t.date.isEmpty() || t.date <= today   // a future-dated task waits for its day
+  /** The current time of day as HH:mm. */
+  fun nowTime(): String = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())
+
+  /**
+   * Has this task's moment come? A task with a date waits for that day; a task with a time waits for that time
+   * (on its date, or today when it has no date). Once it has started it shows in the popup.
+   */
+  fun started(t: Task, today: String, now: String): Boolean {
+    if (t.date.isNotEmpty() && t.date != today) return t.date < today   // past date: shown; future date: waits
+    return t.time.isEmpty() || t.time <= now
+  }
+
+  fun rank(t: Task, today: String, now: String = nowTime()): Int {
+    val ready = started(t, today, now)
     if (t.urgent && ready) return 0
-    if (t.date.isNotEmpty() && t.date <= today) return 1
+    if (t.date.isNotEmpty() && ready) return 1
     return 2
+  }
+
+  /** "Today · 14:30", "Tomorrow", "09:00" ... or "" when the task has neither date nor time. */
+  fun whenLabel(t: Task): String {
+    val p = ArrayList<String>()
+    if (t.date.isNotEmpty()) p.add(dateLabel(t.date))
+    if (t.time.isNotEmpty()) p.add(t.time)
+    return p.joinToString(" · ")
   }
 
   // ---- dates (day only, no time) ----
@@ -84,7 +105,7 @@ object TasksPrefs {
 
   /** New tasks go to the end of the list. */
   @Synchronized
-  fun addTask(c: Context, text: String, date: String, urgent: Boolean = false) {
+  fun addTask(c: Context, text: String, date: String, urgent: Boolean = false, time: String = "") {
     val arr = readArray(c)
     val now = System.currentTimeMillis()
     arr.put(
@@ -93,6 +114,7 @@ object TasksPrefs {
         .put("text", text)
         .put("date", date)
         .put("urgent", urgent)
+        .put("time", time)
         .put("ts", now)
     )
     sp(c).edit().putString("tasks", arr.toString()).commit()

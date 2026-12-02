@@ -41,6 +41,20 @@ const maxDateStr = () => {
   return toStr(new Date(t.getFullYear(), t.getMonth() + MAX_MONTHS, Math.min(t.getDate(), last)));
 };
 
+// ---- time of day (optional): the task only shows in the circle's popup after this time ----
+const nextTime = (t, dh, dm) => {
+  const [h, m] = t ? t.split(':').map(Number) : [new Date().getHours(), Math.floor(new Date().getMinutes() / 5) * 5];
+  return pad((h + dh + 24) % 24) + ':' + pad((m + dm + 60) % 60);
+};
+// "Tomorrow · 09:00" line under a task; tasks that are still waiting say "Shows ..."
+const whenLine = (t, started) => {
+  const bits = [];
+  if (t.date) bits.push(dateLabel(t.date));
+  if (t.time) bits.push(t.time);
+  if (!bits.length) return '';
+  return (started ? '' : 'Shows ') + bits.join(' · ');
+};
+
 // Alert.alert does nothing in the browser, so use window.alert / confirm there.
 function ask(title, message, buttons) {
   if (Platform.OS !== 'web') { Alert.alert(title, message, buttons); return; }
@@ -104,6 +118,8 @@ function Main() {
   const [on, setOn] = useState(false);
   const [text, setText] = useState('');
   const [date, setDate] = useState('');   // optional: empty = this task has no date
+  const [time, setTime] = useState('');   // optional HH:mm: the task shows only after this time
+  const [showTime, setShowTime] = useState(false);
   const [urgent, setUrgent] = useState(false);   // icon on the input: on = urgent task
   const [msg, setMsg] = useState('');
   const [showCal, setShowCal] = useState(false);
@@ -163,9 +179,11 @@ function Main() {
   const addTask = () => {
     const t = text.trim();
     if (!t) return;
-    TasksOverlay.addTask(t, date, urgent);
+    TasksOverlay.addTask(t, date, urgent, time);
     setText('');
     setDate('');
+    setTime('');
+    setShowTime(false);
     setUrgent(false);
     setShowCal(false);
     reload();
@@ -199,7 +217,7 @@ function Main() {
       <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <Text style={s.eyebrow}>LOOSE · TASKS</Text>
         <Text style={s.title}>Things to do.</Text>
-        <Text style={s.sub}>Turn on the circle, then tap it from any app to see your list. Tap + to add a task (a date up to 3 months ahead is optional), − to remove one, and ▲ ▼ to reorder. Tap ! on the input to mark a task urgent: urgent tasks go first, and dated tasks move up on their day.</Text>
+        <Text style={s.sub}>Turn on the circle, then tap it from any app to see your list. Tap + to add a task (a date up to 3 months ahead and a time are optional: a task with a time only shows in the circle after that time), − to remove one, and ▲ ▼ to reorder. Tap ! on the input to mark a task urgent: urgent tasks go first, and dated tasks move up on their day.</Text>
 
         <View style={s.circleRow}>
           <View style={{ flex: 1, paddingRight: 12 }}>
@@ -229,7 +247,7 @@ function Main() {
                   {t.urgent ? <View style={[s.urgIcon, s.urgOn, s.urgSmall]}><Text style={[s.urgTxt, s.urgTxtOn, { fontSize: 11 }]}>!</Text></View> : null}
                   <Text style={[s.taskText, { flexShrink: 1 }]}>{t.text}</Text>
                 </View>
-                {t.date ? <Text style={[s.taskDate, dayDiff(t.date) < 0 && { color: C.ink, fontWeight: '700' }]}>{dateLabel(t.date)}</Text> : null}
+                {(t.date || t.time) ? <Text style={[s.taskDate, t.date && dayDiff(t.date) < 0 && { color: C.ink, fontWeight: '700' }]}>{whenLine(t, TasksOverlay.started(t))}</Text> : null}
               </View>
               <View style={s.arrows}>
                 <Pressable disabled={!canUp} onPress={() => moveTask(i, -1)} hitSlop={6} style={[s.arrow, !canUp && s.dim]}><Text style={s.arrowTxt}>▲</Text></Pressable>
@@ -268,6 +286,33 @@ function Main() {
             )}
           </View>
           {showCal ? <Calendar value={date} onPick={(d) => { setDate(d); setShowCal(false); }} /> : null}
+          <View style={s.dateRow}>
+            {time ? (
+              <>
+                <Text style={s.dateLbl}>Show after</Text>
+                <Pressable onPress={() => setShowTime(!showTime)} hitSlop={8}><Text style={s.dateVal}>{time} ▾</Text></Pressable>
+                <Pressable onPress={() => { setTime(''); setShowTime(false); }} hitSlop={8}><Text style={s.clear}>Clear</Text></Pressable>
+              </>
+            ) : (
+              <Pressable onPress={() => { setTime(nextTime('', 0, 0)); setShowTime(true); }} hitSlop={8}><Text style={s.addDate}>◷ Add a time (the task shows only after it)</Text></Pressable>
+            )}
+          </View>
+          {showTime && time ? (
+            <View style={s.timeBox}>
+              <View style={s.timeCol}>
+                <Pressable onPress={() => setTime(nextTime(time, 1, 0))} hitSlop={8}><Text style={s.timeArrow}>▲</Text></Pressable>
+                <Text style={s.timeNum}>{time.slice(0, 2)}</Text>
+                <Pressable onPress={() => setTime(nextTime(time, -1, 0))} hitSlop={8}><Text style={s.timeArrow}>▼</Text></Pressable>
+              </View>
+              <Text style={s.timeNum}>:</Text>
+              <View style={s.timeCol}>
+                <Pressable onPress={() => setTime(nextTime(time, 0, 5))} hitSlop={8}><Text style={s.timeArrow}>▲</Text></Pressable>
+                <Text style={s.timeNum}>{time.slice(3, 5)}</Text>
+                <Pressable onPress={() => setTime(nextTime(time, 0, -5))} hitSlop={8}><Text style={s.timeArrow}>▼</Text></Pressable>
+              </View>
+              <Pressable onPress={() => setShowTime(false)} hitSlop={8} style={{ marginLeft: 18 }}><Text style={s.dateVal}>Done</Text></Pressable>
+            </View>
+          ) : null}
         </View>
       </ScrollView>
     </View>
@@ -321,6 +366,10 @@ const s = StyleSheet.create({
   arrow: { paddingHorizontal: 9, paddingVertical: 6 },
   arrowTxt: { color: C.soft, fontSize: 14 },
   dim: { opacity: 0.3 },
+  timeBox: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingBottom: 10 },
+  timeCol: { alignItems: 'center', marginHorizontal: 6 },
+  timeNum: { color: C.ink, fontSize: 26, fontWeight: '700', paddingVertical: 2 },
+  timeArrow: { color: C.soft, fontSize: 14, paddingHorizontal: 14, paddingVertical: 4 },
   cal: { paddingHorizontal: 10, paddingBottom: 8 },
   calHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
   calTitle: { color: C.ink, fontSize: 15, fontWeight: '600' },

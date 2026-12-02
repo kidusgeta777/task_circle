@@ -69,6 +69,11 @@ class TasksService : Service() {
   private var addDate = ""     // date for the next task as yyyy-MM-dd, "" = no date
   private var addUrgent = false   // urgent icon on the input: on = next task is urgent
   private var urgentIcon: IconView? = null
+  private var addTime = ""     // "show after" time for the next task as HH:mm, "" = no time
+  private var timeIcon: IconView? = null
+  private var pickerMode = 0   // what the box under the list shows: 0 = calendar, 1 = time picker
+  private var pickH = 9
+  private var pickM = 0
   private var dateChip: TextView? = null
   private var calBox: LinearLayout? = null   // the month calendar (today up to 3 months ahead)
   private var calOpen = false
@@ -321,12 +326,21 @@ class TasksService : Service() {
       urgView.invalidate()
       scheduleAutoClose()
     }
-    addRow.addView(urg, LinearLayout.LayoutParams(px(34), px(34)))
+    // clock icon (optional): the task only shows in the popup after this time
+    val clk = FrameLayout(this)
+    val clkView = IconView(this, IconView.CLOCK)
+    clkView.active = addTime.isNotEmpty()
+    timeIcon = clkView
+    clk.addView(clkView, FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER))
+    clk.setOnClickListener { toggleTime() }
+    addRow.addView(clk, LinearLayout.LayoutParams(px(30), px(34)))
+
+    addRow.addView(urg, LinearLayout.LayoutParams(px(30), px(34)))
 
     val plus = FrameLayout(this)
     plus.addView(IconView(this, IconView.PLUS), FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER))
     plus.setOnClickListener { addFromInput() }
-    addRow.addView(plus, LinearLayout.LayoutParams(px(34), px(34)))
+    addRow.addView(plus, LinearLayout.LayoutParams(px(30), px(34)))
 
     root.addView(addRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -381,10 +395,11 @@ class TasksService : Service() {
 
   private fun toggleCalendar() {
     val box = calBox ?: return
-    if (calOpen) {
+    if (calOpen && pickerMode == 0) {
       hideCalendar()
       return
     }
+    pickerMode = 0
     panel?.let { p ->
       runCatching {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -400,6 +415,95 @@ class TasksService : Service() {
     calOpen = true
     buildCalendar()
     box.visibility = View.VISIBLE
+  }
+
+  private fun toggleTime() {
+    val box = calBox ?: return
+    if (calOpen && pickerMode == 1) {
+      hideCalendar()
+      return
+    }
+    pickerMode = 1
+    panel?.let { p ->
+      runCatching {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(p.windowToken, 0)
+      }
+    }
+    val now = Calendar.getInstance()
+    if (addTime.length == 5) {
+      pickH = addTime.substring(0, 2).toIntOrNull() ?: now.get(Calendar.HOUR_OF_DAY)
+      pickM = addTime.substring(3, 5).toIntOrNull() ?: 0
+    } else {
+      pickH = now.get(Calendar.HOUR_OF_DAY)
+      pickM = (now.get(Calendar.MINUTE) / 5) * 5
+    }
+    calOpen = true
+    buildTimePicker()
+    box.visibility = View.VISIBLE
+  }
+
+  private fun applyTime() {
+    addTime = String.format(Locale.US, "%02d:%02d", pickH, pickM)
+    timeIcon?.let { it.active = true; it.invalidate() }
+  }
+
+  /** Hour and minute pickers. The chosen time is the moment the task starts showing in the popup. */
+  private fun buildTimePicker() {
+    val box = calBox ?: return
+    box.removeAllViews()
+    box.setPadding(px(10), px(8), px(10), px(6))
+
+    val hint = calText("Show this task after", 12f, 190)
+    box.addView(hint, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+    val row = LinearLayout(this)
+    row.orientation = LinearLayout.HORIZONTAL
+    row.gravity = Gravity.CENTER
+
+    fun column(value: Int, onUp: () -> Unit, onDown: () -> Unit): LinearLayout {
+      val col = LinearLayout(this)
+      col.orientation = LinearLayout.VERTICAL
+      col.gravity = Gravity.CENTER
+      val up = FrameLayout(this)
+      up.addView(IconView(this, IconView.UP), FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER))
+      up.setOnClickListener { onUp(); buildTimePicker() }
+      val num = calText(String.format(Locale.US, "%02d", value), 26f)
+      num.setTypeface(null, android.graphics.Typeface.BOLD)
+      val down = FrameLayout(this)
+      down.addView(IconView(this, IconView.DOWN), FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER))
+      down.setOnClickListener { onDown(); buildTimePicker() }
+      col.addView(up, LinearLayout.LayoutParams(px(48), px(30)))
+      col.addView(num, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+      col.addView(down, LinearLayout.LayoutParams(px(48), px(30)))
+      return col
+    }
+
+    row.addView(column(pickH, { pickH = (pickH + 1) % 24; applyTime() }, { pickH = (pickH + 23) % 24; applyTime() }))
+    row.addView(calText(":", 26f), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    row.addView(column(pickM, { pickM = (pickM + 5) % 60; applyTime() }, { pickM = (pickM + 55) % 60; applyTime() }))
+    box.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+    // opening the picker already sets the shown time
+    if (addTime.isEmpty()) applyTime()
+
+    val btns = LinearLayout(this)
+    btns.orientation = LinearLayout.HORIZONTAL
+    btns.gravity = Gravity.CENTER
+    val clear = calText("Clear", 13f, 190)
+    clear.setPadding(px(14), px(6), px(14), px(6))
+    clear.setOnClickListener {
+      addTime = ""
+      timeIcon?.let { it.active = false; it.invalidate() }
+      hideCalendar()
+    }
+    val done = calText("Done", 13f)
+    done.setTypeface(null, android.graphics.Typeface.BOLD)
+    done.setPadding(px(14), px(6), px(14), px(6))
+    done.setOnClickListener { hideCalendar() }
+    btns.addView(clear)
+    btns.addView(done)
+    box.addView(btns, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
   }
 
   private fun calText(text: String, size: Float, alpha: Int = 255): TextView {
@@ -500,7 +604,9 @@ class TasksService : Service() {
     box.removeAllViews()
     // the popup shows tasks with no date, plus tasks due today or overdue; future-dated ones appear on their day
     val today = TasksPrefs.dateOffset(0)
-    val tasks = TasksPrefs.tasks(this).filter { it.date.isEmpty() || it.date <= today }
+    // (a task with a time also waits until that time has passed)
+    val now = TasksPrefs.nowTime()
+    val tasks = TasksPrefs.tasks(this).filter { TasksPrefs.started(it, today, now) }
     if (tasks.isEmpty()) {
       val empty = TextView(this)
       empty.text = "No tasks for today"
@@ -511,9 +617,9 @@ class TasksService : Service() {
     } else {
       // the popup shows only the first 3 tasks, in the user's own order (move important ones up); the rest are in the app
       tasks.take(MAX_SHOWN).forEachIndexed { i, t ->
-        val r = TasksPrefs.rank(t, today)
-        val prev = tasks.getOrNull(i - 1)?.takeIf { TasksPrefs.rank(it, today) == r }
-        val next = tasks.getOrNull(i + 1)?.takeIf { TasksPrefs.rank(it, today) == r }
+        val r = TasksPrefs.rank(t, today, now)
+        val prev = tasks.getOrNull(i - 1)?.takeIf { TasksPrefs.rank(it, today, now) == r }
+        val next = tasks.getOrNull(i + 1)?.takeIf { TasksPrefs.rank(it, today, now) == r }
         box.addView(taskRow(t, prev, next))
       }
       if (tasks.size > MAX_SHOWN) {
@@ -551,10 +657,10 @@ class TasksService : Service() {
     if (t.urgent) tv.setTypeface(null, android.graphics.Typeface.BOLD)
     col.addView(tv)
 
-    if (t.date.isNotEmpty()) {
-      val overdue = (TasksPrefs.dayDiff(t.date) ?: 0) < 0
+    if (t.date.isNotEmpty() || t.time.isNotEmpty()) {
+      val overdue = t.date.isNotEmpty() && (TasksPrefs.dayDiff(t.date) ?: 0) < 0
       val dv = TextView(this)
-      dv.text = TasksPrefs.dateLabel(t.date)
+      dv.text = TasksPrefs.whenLabel(t)
       dv.setTextColor(if (overdue) Color.WHITE else Color.argb(170, 255, 255, 255))
       if (overdue) dv.setTypeface(null, android.graphics.Typeface.BOLD)
       dv.textSize = 12f
@@ -591,10 +697,12 @@ class TasksService : Service() {
       imm.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
       return
     }
-    TasksPrefs.addTask(this, text, addDate, addUrgent)
+    TasksPrefs.addTask(this, text, addDate, addUrgent, addTime)
     addDate = ""
+    addTime = ""
     addUrgent = false
     urgentIcon?.let { it.active = false; it.invalidate() }
+    timeIcon?.let { it.active = false; it.invalidate() }
     refreshChip()
     hideCalendar()
     et.setText("")
@@ -614,7 +722,7 @@ class TasksService : Service() {
     val blp = bubbleLp ?: return
     val dm = resources.displayMetrics
     val gap = px(8)
-    val w = minOf(px(280), dm.widthPixels - circleSize - gap - px(8))
+    val w = minOf(px(300), dm.widthPixels - circleSize - gap - px(8))
     lp.width = w
     val circleOnRight = blp.x + circleSize / 2 > dm.widthPixels / 2
     lp.x = if (circleOnRight) blp.x - gap - w else blp.x + circleSize + gap
@@ -763,6 +871,8 @@ class TasksService : Service() {
     listBox = null
     input = null
     dateChip = null
+    timeIcon = null
+    urgentIcon = null
     calBox = null
     calOpen = false
     open = false
@@ -835,6 +945,7 @@ class TasksService : Service() {
       const val UP = 3
       const val DOWN = 4
       const val URGENT = 5
+      const val CLOCK = 6
     }
 
     var active = false
@@ -883,6 +994,22 @@ class TasksService : Service() {
           paint.strokeWidth = 2.4f * s
           canvas.drawLine(12 * s, 6.5f * s, 12 * s, 13 * s, paint)
           canvas.drawPoint(12 * s, 17 * s, paint)
+          paint.color = Color.WHITE
+        }
+        CLOCK -> {
+          // a clock face: outline when off, filled white (black hands) when a time is set
+          paint.strokeWidth = 1.8f * s
+          if (active) {
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(12 * s, 12 * s, 10 * s, paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.BLACK
+          } else {
+            canvas.drawCircle(12 * s, 12 * s, 10 * s, paint)
+          }
+          paint.strokeWidth = 2f * s
+          canvas.drawLine(12 * s, 12 * s, 12 * s, 6.5f * s, paint)
+          canvas.drawLine(12 * s, 12 * s, 16 * s, 14 * s, paint)
           paint.color = Color.WHITE
         }
         else -> canvas.drawLine(5 * s, 12 * s, 19 * s, 12 * s, paint)
